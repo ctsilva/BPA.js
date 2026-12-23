@@ -38,24 +38,8 @@ function status(label, busy) {
   $('save').disabled = play.disabled = progress.disabled = busy || !used
 }
 function fit() {
-  Object.assign(camera, { yaw: rgb ? -0.48 : -0.05, pitch: rgb ? 0.82 : 0.17, zoom: 1, x: 0, y: 0 })
+  Object.assign(camera, { yaw: rgb ? -0.48 : 0.6, pitch: rgb ? 0.82 : 0.4, zoom: 1, x: 0, y: 0 })
   draw()
-}
-function axes({ right, up }) {
-  const ctx = $('axes').getContext('2d')
-  ctx.clearRect(0, 0, 180, 180)
-  ctx.lineWidth = 3
-  ctx.font = 'bold 21px sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  for (let i = 0; i < 3; i++) {
-    ctx.strokeStyle = ctx.fillStyle = ['#ff8d79', '#8bdbac', '#82baff'][i]
-    ctx.beginPath()
-    ctx.moveTo(90, 90)
-    ctx.lineTo(90 + right[i] * 49, 90 - up[i] * 49)
-    ctx.stroke()
-    ctx.fillText('XYZ'[i], 90 + right[i] * 66, 90 - up[i] * 66)
-  }
 }
 function draw() {
   if (frame || !gpu || !p) return
@@ -68,10 +52,13 @@ function draw() {
       else draw()
     }
     const part = +progress.value / 1000
-    progress.style.setProperty('--fill', part * 100 + '%')
     $('percent').textContent = Math.round(part * 100) + '%'
     const total = Math.round((used / 3) * part) * 3
-    axes(gpu.draw(camera, mode, overlay.checked || part < 1 || !ready, +color.value, total, !!rgb))
+    gpu.draw(camera, mode, overlay.checked || part < 1 || !ready, +color.value, total, !!rgb, {
+      floor: $('floor').checked,
+      box: $('box').checked,
+      smooth: $('smooth').checked,
+    })
   })
 }
 function animate(on) {
@@ -147,10 +134,6 @@ function queue(delay = 0) {
   $('faces').textContent = '0'
   $('elapsed').textContent = $('edges').textContent = '—'
   $('radiusText').textContent = unit(radius.value / 100)
-  radius.style.setProperty(
-    '--fill',
-    ((radius.value - radius.min) / (radius.max - radius.min)) * 100 + '%',
-  )
   status('Waiting', true)
   timer = setTimeout(run, delay)
 }
@@ -209,7 +192,7 @@ async function start() {
   multi.onchange = () => queue()
   for (const b of document.querySelectorAll('[data-mode]'))
     b.onclick = () => selectMode(b.dataset.mode)
-  overlay.onchange = color.onchange = draw
+  for (const control of [overlay, color, $('floor'), $('box'), $('smooth')]) control.onchange = draw
   play.onclick = () => animate(!playing)
   progress.oninput = () => {
     animate(false)

@@ -9,19 +9,6 @@
     </style>
   </head>
   <body>
-    <header>
-      <svg class="logo" viewBox="0 0 36 36">
-        <path
-          d="M3 25 12 6 26 3 33 22 20 33Z M3 25 17 17 12 6 M17 17 26 3 M17 17 33 22 M17 17 20 33"
-        />
-      </svg>
-      <strong>BPA<span>.js</span></strong
-      ><i></i><span class="subtitle">Surface reconstruction</span>
-      <span class="gpu" id="gpu">WebGPU</span>
-      <button id="save" disabled>
-        <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg>Export OBJ
-      </button>
-    </header>
     <main>
       <section id="stage">
         <canvas
@@ -29,23 +16,6 @@
           aria-label="Reconstructed surface. Drag to orbit, shift-drag to pan, scroll to zoom."
           tabindex="0"
         ></canvas>
-        <div class="caption">
-          <h1 id="title">Loading cloud…</h1>
-          <div id="caption"></div>
-        </div>
-        <div class="tools">
-          <button id="fit" title="Fit to view (F)" aria-label="Fit to view">
-            <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" /></svg>
-          </button>
-          <button id="plus" title="Zoom in" aria-label="Zoom in">
-            <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /></svg>
-          </button>
-          <button id="minus" title="Zoom out" aria-label="Zoom out">
-            <svg viewBox="0 0 24 24"><path d="M4 12h16" /></svg>
-          </button>
-        </div>
-        <canvas id="axes" width="180" height="180" aria-hidden="true"></canvas>
-        <div class="help">Drag to orbit <b>·</b> Shift + drag to pan <b>·</b> Scroll to zoom</div>
         <div id="message" role="alert" hidden></div>
         <div class="timeline">
           <button id="play" title="Replay triangle creation" aria-label="Replay triangle creation">
@@ -57,6 +27,15 @@
         </div>
       </section>
       <aside>
+        <header>
+          <svg class="logo" viewBox="0 0 36 36">
+            <path
+              d="M3 25 12 6 26 3 33 22 20 33Z M3 25 17 17 12 6 M17 17 26 3 M17 17 33 22 M17 17 20 33"
+            />
+          </svg>
+          <strong>BPA<span>.js</span></strong
+          ><i></i><span class="subtitle">Surface reconstruction</span>
+        </header>
         <section>
           <h2>Point cloud</h2>
           <select id="source" aria-label="Point cloud"></select>
@@ -84,13 +63,25 @@
           <div class="row">
             <label for="color">Color</label
             ><select id="color">
-              <option value="0">Porcelain</option>
+              <option value="0">Neutral gray</option>
               <option value="1">Elevation</option>
               <option value="2">Scan RGB</option>
             </select>
           </div>
-          <div class="row">
-            <label for="overlay">Show points</label><input id="overlay" type="checkbox" />
+          <div class="checks">
+            <label><input id="overlay" type="checkbox" />Show points</label>
+            <label><input id="smooth" type="checkbox" />Smooth shading</label>
+            <label><input id="floor" type="checkbox" checked />Reference floor</label>
+            <label><input id="box" type="checkbox" checked />Bounding box</label>
+          </div>
+          <div class="tools">
+            <button id="fit" title="Fit to view (F)" aria-label="Fit to view">Frame scene</button
+            ><button id="plus" title="Zoom in" aria-label="Zoom in">
+              <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /></svg>
+            </button>
+            <button id="minus" title="Zoom out" aria-label="Zoom out">
+              <svg viewBox="0 0 24 24"><path d="M4 12h16" /></svg>
+            </button>
           </div>
         </section>
         <section>
@@ -113,8 +104,17 @@
           <div class="row">Normal estimation<output id="normalMs">—</output></div>
           <div class="row">Reconstruction<output id="elapsed">—</output></div>
         </section>
+        <button id="save" disabled>
+          <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg>Export OBJ
+        </button>
+        <p class="help">Drag to orbit · Right-drag to pan · Scroll to zoom</p>
       </aside>
     </main>
+    <footer>
+      <h1 id="title">Loading cloud…</h1>
+      <div id="caption"></div>
+      <span class="gpu" id="gpu">WebGPU</span>
+    </footer>
     <script>
       /*SCRIPT*/
     </script>

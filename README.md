@@ -24,7 +24,12 @@ runtime dependencies.
   `../BPA.jl/data/bunny/reconstruction/bun_zipper.off` exists. The sphere is
   always available.
 
-Select a cloud, drag to orbit, Shift-drag to pan, and scroll to zoom. Press
+The WebGPU viewport follows Comba BSP Explorer's perspective camera, light
+blue background, and two-sided flat lighting. Toggle **Reference floor** and
+**Bounding box** independently. **Smooth shading** interpolates vertex normals
+instead of using each triangle's normal. These controls leave the mesh unchanged.
+
+Select a cloud, drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Press
 **F** to fit. Change the ball radius to rerun reconstruction. A second pass
 tries twice that radius. The worker streams triangles as it builds the mesh
 and is terminated when settings change. Use **Mesh growth** to replay or scrub
