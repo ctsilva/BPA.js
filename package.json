@@ -1,0 +1,22 @@
+{
+  "name": "bpa-js",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": "./index.js",
+  "files": [
+    "index.js",
+    "src"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test",
+    "bench": "node bench/run.js",
+    "demo": "node scripts/build.mjs",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "rolldown": "1.2.13",
+    "laz-perf": "0.0.7",
+    "playwright": "1.66.1"
+  }
+}
