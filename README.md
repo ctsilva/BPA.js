@@ -37,6 +37,16 @@ through creation order. The results and OBJ download describe the full mesh,
 including when playback is paused. The bunny slider shows millimeters and its
 OBJ uses the original meter coordinates. LiDAR exports use local meters.
 
+### Raw Stanford bunny
+
+Choose **Stanford bunny · raw scans** to reconstruct the ten registered views
+listed in `../BPA.jl/data/bunny/data/bunny_scans.txt`. The build reads each
+OFF file, derives normals from its triangles, and applies the matching XF
+transform. It retains all 362,272 samples in list order. The single 1.25 mm
+pass uses 162,289 distinct vertices in the mesh. Overlapping views supply many
+nearby samples. **Show points** overlays all inputs, including the unused ones.
+The separate **Stanford bunny** preset uses the smaller zippered model.
+
 ### FIELDViewR samples
 
 The build reads selected COPC chunks from `VLX-001.copc.laz` and
@@ -99,7 +109,8 @@ and in memory. For interactive use, run it in a worker.
 ## Verification and speed
 
 Run `npm test` and `npm run bench`. The benchmark skips the Stanford bunny if
-the sibling repository's bun_zipper.off is missing. To compare every index
+the sibling repository's bun_zipper.off is missing and skips the raw scans if
+bunny_scans.txt is missing. To compare every index
 against Julia with BPA.jl and its dependencies installed, run from this directory
 on a little-endian machine.
 
@@ -110,8 +121,8 @@ npm run bench -- "$refs"
 ```
 
 Apple M5, Node 24.20.0, Julia 1.12.7. Median of seven reconstructions after
-one warm-up per input. Timings exclude file reading, sample generation, and
-deriving bunny normals. Julia receives a prebuilt PointCloud. JavaScript
+one warm-up per input. Timings exclude file reading, sample generation,
+aligning scans, and deriving bunny normals. Julia receives a prebuilt PointCloud. JavaScript
 includes array validation and normal normalization.
 
 | Input | Points | Triangles | JavaScript | Julia |
@@ -119,8 +130,9 @@ includes array validation and normal normalization.
 | Fibonacci sphere | 5,000 | 9,996 | 10.3 ms | 10.3 ms |
 | Fibonacci sphere | 100,000 | 199,996 | 207.2 ms | 263.9 ms |
 | Stanford bunny, radii 0.002 and 0.004 | 35,947 | 71,487 | 80.3 ms | 91.3 ms |
+| Raw bunny, 10 scans, radius 0.00125 | 362,272 | 323,934 | 1,301.7 ms | 1,157.1 ms |
 
-All three index streams matched exactly after converting Julia's indices to
+All four index streams matched exactly after converting Julia's indices to
 zero-based values. Floating-point differences can change contact decisions on
 other inputs. Performance depends heavily on points per ball and runtime.
 

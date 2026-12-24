@@ -9,7 +9,14 @@ const view = $('view'),
   overlay = $('overlay'),
   play = $('play')
 const number = (n) => n.toLocaleString('en-US')
-const decode = (s) => (s ? Uint8Array.from(atob(s), (c) => c.charCodeAt(0)) : null)
+function decode(s) {
+  if (!s) return null
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s)
+  const raw = atob(s),
+    bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i)
+  return bytes
+}
 const workerURL = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }))
 let gpu,
   worker,
@@ -139,7 +146,7 @@ function queue(delay = 0) {
 }
 function reset() {
   radius.value = 100
-  multi.checked = sample.unit === 'mm'
+  multi.checked = !!sample.secondPass
   queue()
 }
 function load() {
@@ -153,7 +160,13 @@ function load() {
   $('caption').textContent =
     number(p.length / 3) +
     ' points · ' +
-    (rgb ? 'Mobile LiDAR' : sample.unit === 'mm' ? 'Range scan' : 'Synthetic')
+    (sample.scans
+      ? sample.scans + ' registered scans'
+      : rgb
+        ? 'Mobile LiDAR'
+        : sample.unit === 'mm'
+          ? 'Range scan'
+          : 'Synthetic')
   $('count').textContent = number(p.length / 3)
   $('normals').textContent = rgb ? 'Local PCA' : sample.unit === 'mm' ? 'From faces' : 'Analytic'
   $('normalMs').textContent = rgb ? '—' : 'Provided'

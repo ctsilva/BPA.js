@@ -5,6 +5,8 @@ import { homedir } from 'node:os'
 import { crop } from './survey.mjs'
 import { bunny, sphere } from '../fixtures/clouds.js'
 
+import { rawBunny } from '../fixtures/scans.js'
+
 const require = createRequire(import.meta.url)
 function dependency(name) {
   return require(require.resolve(name, { paths: [process.cwd(), '../autark-pointcloud'] }))
@@ -13,12 +15,13 @@ const { rolldown } = dependency('rolldown')
 const root = process.env.POINT_CLOUDS || join(homedir(), 'data/pointclouds')
 const data = []
 const encode = (a) => a && Buffer.from(a.buffer).toString('base64')
-function add(label, unit, radius, p, n, rgb) {
+function add(label, unit, radius, p, n, rgb, options = {}) {
   console.log(label, p.length / 3, 'points')
   data.push({
     label,
     unit,
     radius,
+    ...options,
     double: p instanceof Float64Array,
     p: encode(p),
     n: encode(n),
@@ -29,7 +32,13 @@ const off = '../BPA.jl/data/bunny/reconstruction/bun_zipper.off'
 if (existsSync(off)) {
   const [p, n] = bunny(readFileSync(off, 'utf8'))
   // Keep the exact reference coordinates for BPA. Rotate only for display.
-  add('Stanford bunny', 'mm', 2, p, n)
+  add('Stanford bunny', 'mm', 2, p, n, null, { secondPass: true })
+}
+const raw = rawBunny()
+if (raw) {
+  add('Stanford bunny · raw scans', 'mm', raw.radius * 1000, raw.points, raw.normals, null, {
+    scans: raw.scans,
+  })
 }
 const surveys = [
   ['VLX-001', [642813.3542, 1446138.347, 340.2], 11, 0.085],

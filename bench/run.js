@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { reconstruct } from '../index.js'
 import { sphere, bunny } from '../fixtures/clouds.js'
 
+import { rawBunny } from '../fixtures/scans.js'
+
 function measure(label, args) {
   let mesh = reconstruct(...args)
   const times = []
@@ -35,3 +37,6 @@ for (const n of [5000, 100000]) measure('sphere' + n, sphere(n))
 const path = new URL('../../BPA.jl/data/bunny/reconstruction/bun_zipper.off', import.meta.url)
 if (existsSync(path)) measure('bunny', bunny(readFileSync(path, 'utf8')))
 else console.warn('Skipping bunny (missing ' + path + ')')
+
+const raw = rawBunny()
+if (raw) measure('bunny-raw', [raw.points, raw.normals, raw.radius])

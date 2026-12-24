@@ -19,3 +19,8 @@ for n in (5000, 100000)
 end
 p,f,_ = read_off(joinpath(root, "data/bunny/reconstruction/bun_zipper.off"))
 measure("bunny", PointCloud(p,f), [0.002,0.004])
+scans = joinpath(root, "data/bunny/data/bunny_scans.txt")
+if isfile(scans)
+    options = BPA.parse_cli(["-f", scans, "-r", "0.00125"])
+    measure("bunny-raw", BPA.load_scans(options), 0.00125)
+end

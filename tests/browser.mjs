@@ -80,6 +80,15 @@ try {
   for (let i = 1; i < (await p.locator('#source option').count()); i++) {
     await p.selectOption('#source', { index: i })
     await done('scene' + i)
+    if ((await p.locator('#title').textContent()) === 'Stanford bunny · raw scans') {
+      assert.equal(await p.locator('#count').textContent(), '362,272')
+      assert.equal(await p.locator('#radiusText').textContent(), '1.25 mm')
+      assert.equal(await p.locator('#faces').textContent(), '323,934')
+      assert.equal(await p.locator('#edges').textContent(), '806')
+      const obj = p.waitForEvent('download')
+      await p.click('#save')
+      await (await obj).saveAs('.cache/bunny-raw.obj')
+    }
   }
   await p.setViewportSize({ width: 390, height: 844 })
   await p.waitForTimeout(250)
