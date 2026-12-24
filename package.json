@@ -12,11 +12,17 @@
     "test": "node --test",
     "bench": "node bench/run.js",
     "demo": "node scripts/build.mjs",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "lint": "prettier --check . && oxlint",
+    "format": "prettier --write .",
+    "typecheck": "tsc -p jsconfig.json"
   },
   "devDependencies": {
-    "rolldown": "1.2.13",
     "laz-perf": "0.0.7",
-    "playwright": "1.66.1"
+    "oxlint": "1.99.0",
+    "playwright": "1.66.1",
+    "prettier": "3.10.3",
+    "rolldown": "1.2.13",
+    "typescript": "6.0.3"
   }
 }

@@ -1,17 +1,37 @@
+/* The page around the canvas. The colors of the scene are in scene.wgsl. */
 * {
   box-sizing: border-box;
 }
 :root {
   color-scheme: light;
-  --line: #d9dce0;
+  --surface: white;
+  --text: #17191e;
+  --value: #181a20;
   --muted: #58616d;
+  --line: #d9dce0;
+  --shadow: #18234b30;
+  /* Controls */
   --blue: #087bf5;
+  --accent-text: #0766ce;
+  --link: #0563ca;
+  --button: #ededef;
+  --button-hover: #e1e4e9;
+  --field-line: #cbced3;
+  --tabs: #eeeef0;
+  --tab-hover: #ffffff77;
+  --timeline: #f8f8f9;
+  /* Status */
+  --done: #19734b;
+  --busy: #935418;
+  --ready: #259962;
+  /* Behind the scene. Must match SKY in renderer.js. */
+  --sky: #9cf;
   accent-color: var(--blue);
 }
 body {
   margin: 0;
-  color: #17191e;
-  background: white;
+  color: var(--text);
+  background: var(--surface);
   font:
     13px/1.4 -apple-system,
     BlinkMacSystemFont,
@@ -61,7 +81,7 @@ strong {
 }
 strong span,
 .accent {
-  color: #0766ce;
+  color: var(--accent-text);
 }
 .subtitle {
   color: var(--muted);
@@ -78,7 +98,7 @@ select {
   font: inherit;
   color: inherit;
   cursor: pointer;
-  background: #ededef;
+  background: var(--button);
   border: 1px solid transparent;
   border-radius: 6px;
   padding: 5px 9px;
@@ -87,7 +107,7 @@ select {
 }
 button:hover,
 select:hover {
-  background: #e1e4e9;
+  background: var(--button-hover);
 }
 button:disabled,
 input:disabled {
@@ -99,9 +119,9 @@ input:disabled {
   outline-offset: 1px;
 }
 select {
-  background: white;
+  background: var(--surface);
   width: 100%;
-  border-color: #cbced3;
+  border-color: var(--field-line);
 }
 svg {
   width: 16px;
@@ -137,12 +157,12 @@ footer {
 }
 output {
   font-variant-numeric: tabular-nums;
-  color: #181a20;
+  color: var(--value);
 }
 .modes {
   gap: 2px;
   padding: 3px;
-  background: #eeeef0;
+  background: var(--tabs);
   border-radius: 7px;
 }
 .modes button {
@@ -153,12 +173,12 @@ output {
   font-size: 12px;
 }
 .modes button:hover {
-  background: #ffffff77;
+  background: var(--tab-hover);
 }
 .modes [aria-pressed='true'] {
-  background: white;
-  color: #0563ca;
-  box-shadow: 0 1px 4px #18234b30;
+  background: var(--surface);
+  color: var(--link);
+  box-shadow: 0 1px 4px var(--shadow);
 }
 #color {
   width: 138px;
@@ -191,7 +211,7 @@ input[type='range'] {
   flex: 1;
 }
 .text {
-  color: #0563ca;
+  color: var(--link);
   background: none;
   min-height: auto;
   padding: 0;
@@ -209,12 +229,12 @@ label span {
   font-size: 12px;
 }
 #status {
-  color: #19734b;
+  color: var(--done);
   font-size: 12px;
   font-weight: 500;
 }
 #status.busy {
-  color: #935418;
+  color: var(--busy);
 }
 .metrics .row {
   margin-top: 6px;
@@ -233,7 +253,7 @@ label span {
   position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
-  background: #9cf;
+  background: var(--sky);
 }
 #view {
   display: block;
@@ -256,11 +276,11 @@ label span {
   left: 10%;
   width: 80%;
   padding: 18px;
-  background: white;
+  background: var(--surface);
   border-radius: 6px;
 }
 .timeline {
-  background: #f8f8f9;
+  background: var(--timeline);
   gap: 14px;
   padding: 9px 18px;
   border-top: 1px solid var(--line);
@@ -286,7 +306,7 @@ h1 {
   font-size: inherit;
   font-weight: 500;
   margin: 0;
-  color: #17191e;
+  color: var(--text);
 }
 .gpu {
   margin-left: auto;
@@ -297,7 +317,7 @@ h1 {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #259962;
+  background: var(--ready);
   margin-right: 6px;
   vertical-align: 1px;
 }

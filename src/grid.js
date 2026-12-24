@@ -1,95 +1,238 @@
-// Stable bucket sort by voxel, with x varying fastest. Point IDs stay in input order.
+/**
+ * @module Grid
+ * Finds the points near a position, using cubic cells.
+ *
+ * Points are stored in cell order, with x varying fastest. Points of one cell stay in
+ * input order. The order decides which of several equal candidates is tried first, so
+ * changing it changes the mesh.
+ */
+
+/** Cells get a direct lookup table up to this many cells, or this many per point.
+ * Beyond that, only the occupied cells are numbered. */
+const MAX_DENSE_CELLS = 4096;
+const MAX_DENSE_CELLS_PER_POINT = 8;
+
+/** Most cells that a query looks at: 3 along each axis. */
+const NEIGHBOR_CELLS = 27;
+
 export class Grid {
-  constructor(p, side) {
-    const n = p.length / 3
-    this.inv = 1 / side
-    let x0 = Infinity,
-      y0 = Infinity,
-      z0 = Infinity
-    for (let i = 0; i < p.length; i += 3) {
-      x0 = Math.min(x0, p[i])
-      y0 = Math.min(y0, p[i + 1])
-      z0 = Math.min(z0, p[i + 2])
-    }
-    this.x0 = x0
-    this.y0 = y0
-    this.z0 = z0
-    const coords = new Float64Array(p.length)
-    let nx = 0,
-      ny = 0,
-      nz = 0
-    for (let i = 0; i < p.length; i += 3) {
-      nx = Math.max(nx, 1 + (coords[i] = Math.floor((p[i] - x0) * this.inv)))
-      ny = Math.max(ny, 1 + (coords[i + 1] = Math.floor((p[i + 1] - y0) * this.inv)))
-      nz = Math.max(nz, 1 + (coords[i + 2] = Math.floor((p[i + 2] - z0) * this.inv)))
-    }
-    if (!Number.isSafeInteger(Math.max(nx, ny, nz)))
-      throw new RangeError('Coordinate range too large for radius')
-    this.nx = nx
-    this.ny = ny
-    this.nz = nz
-    let slots = nx * ny * nz
-    this.map = null
-    this.wide = !Number.isSafeInteger(slots)
-    const ids = (this.ids = new Uint32Array(n))
-    const cells = new Uint32Array(n)
-    if (slots > Math.max(4096, 8 * n)) {
-      this.map = new Map()
-      for (let i = 0; i < n; i++) ids[i] = i
-      ids.sort(
-        (a, b) =>
-          coords[3 * a + 2] - coords[3 * b + 2] ||
-          coords[3 * a + 1] - coords[3 * b + 1] ||
-          coords[3 * a] - coords[3 * b],
-      )
-      for (const id of ids) {
-        const key = this.key(coords[id * 3], coords[id * 3 + 1], coords[id * 3 + 2])
-        if (!this.map.has(key)) this.map.set(key, this.map.size)
-        cells[id] = this.map.get(key)
+  /** IDs of the points found by the last `query`. Later queries overwrite them.
+   * @type {Uint32Array} */
+  found;
+  /** Point IDs in cell order.
+   * @type {Uint32Array} */
+  ids;
+  /** Where each cell starts in `ids`. One more entry marks the end of the last cell.
+   * @type {Uint32Array} */
+  starts;
+
+  /** Coordinates of the points, in the order of `ids`.
+   * @type {Float64Array} */
+  #points;
+  /** Lowest corner of the grid. */
+  #origin = [Infinity, Infinity, Infinity];
+  /** Number of cells along each axis. */
+  #size = [0, 0, 0];
+  #cellsPerUnit;
+  /** Numbers of the occupied cells, or null if every cell is numbered by its key.
+   * @type {Map<number | string, number> | null} */
+  #occupied = null;
+  /** Cell keys are strings because their numbers would exceed the safe integers. */
+  #hasStringKeys;
+  /** Start and end in `ids` of the cells around the last position. */
+  #ranges = new Uint32Array(2 * NEIGHBOR_CELLS);
+
+  /**
+   * @param {ArrayLike<number>} positions - Flat xyz triples.
+   * @param {number} cellSize - The largest radius that can be queried.
+   */
+  constructor(positions, cellSize) {
+    this.#cellsPerUnit = 1 / cellSize;
+    const count = positions.length / 3;
+    const coordinates = this.#measure(positions);
+    const [nx, ny, nz] = this.#size;
+    const cellCount = nx * ny * nz;
+    this.#hasStringKeys = !Number.isSafeInteger(cellCount);
+    this.found = new Uint32Array(count);
+    this.ids = new Uint32Array(count);
+    this.#points = new Float64Array(positions.length);
+
+    const isDense = cellCount <= Math.max(MAX_DENSE_CELLS, MAX_DENSE_CELLS_PER_POINT * count);
+    const cells = isDense ? this.#cellKeys(coordinates) : this.#numberOccupied(coordinates);
+    this.starts = new Uint32Array((this.#occupied ? this.#occupied.size : cellCount) + 1);
+    this.#sort(positions, cells);
+  }
+
+  /**
+   * Find the points within a distance and store their IDs in `found`.
+   *
+   * @param {number} x
+   * @param {number} y
+   * @param {number} z
+   * @param {number} radius - At most the cell size.
+   * @returns {number} How many entries of `found` are valid.
+   */
+  query(x, y, z, radius) {
+    const ranges = this.#ranges;
+    const ids = this.ids;
+    const points = this.#points;
+    const found = this.found;
+    const limit = radius * radius;
+    const end = this.#findRanges(x, y, z);
+    let count = 0;
+    for (let r = 0; r < end; r += 2) {
+      const last = ranges[r + 1];
+      for (let t = ranges[r]; t < last; t++) {
+        const dx = points[3 * t] - x;
+        const dy = points[3 * t + 1] - y;
+        const dz = points[3 * t + 2] - z;
+        if (dx * dx + dy * dy + dz * dz <= limit) found[count++] = ids[t];
       }
-      slots = this.map.size
-    } else {
-      for (let i = 0; i < n; i++)
-        cells[i] = this.key(coords[3 * i], coords[3 * i + 1], coords[3 * i + 2])
     }
-    const start = (this.start = new Uint32Array(slots + 1))
-    for (let i = 0; i < n; i++) start[cells[i]]++
-    for (let i = 1; i <= slots; i++) start[i] += start[i - 1]
-    this.xyz = coords
-    for (let i = n - 1; i >= 0; i--) {
-      const t = --start[cells[i]]
-      ids[t] = i
-      for (let k = 0; k < 3; k++) coords[3 * t + k] = p[3 * i + k]
+    return count;
+  }
+
+  /**
+   * Whether no point lies strictly inside a sphere, other than the three given.
+   *
+   * @param {ArrayLike<number>} center
+   * @param {number} radius - At most the cell size.
+   * @param {number} i
+   * @param {number} j
+   * @param {number} k
+   */
+  isEmpty(center, radius, i, j, k) {
+    const ranges = this.#ranges;
+    const ids = this.ids;
+    const points = this.#points;
+    const x = center[0];
+    const y = center[1];
+    const z = center[2];
+    const limit = radius * radius;
+    const end = this.#findRanges(x, y, z);
+    for (let r = 0; r < end; r += 2) {
+      const last = ranges[r + 1];
+      for (let t = ranges[r]; t < last; t++) {
+        const dx = points[3 * t] - x;
+        const dy = points[3 * t + 1] - y;
+        const dz = points[3 * t + 2] - z;
+        if (dx * dx + dy * dy + dz * dz < limit && ids[t] !== i && ids[t] !== j && ids[t] !== k) return false;
+      }
     }
-    this.buf = new Uint32Array(n)
+    return true;
   }
-  key(x, y, z) {
-    return this.wide ? x + ',' + y + ',' + z : x + this.nx * (y + this.ny * z)
-  }
-  // For emptiness checks stop at the first point strictly inside, excluding the face.
-  query(x, y, z, r, a = -1, b = -1, c = -1) {
-    const ix = Math.floor((x - this.x0) * this.inv),
-      iy = Math.floor((y - this.y0) * this.inv),
-      iz = Math.floor((z - this.z0) * this.inv)
-    const { start, ids, xyz, buf, map } = this
-    const rr = r * r
-    let count = 0
-    for (let k = Math.max(0, iz - 1); k <= Math.min(this.nz - 1, iz + 1); k++)
-      for (let j = Math.max(0, iy - 1); j <= Math.min(this.ny - 1, iy + 1); j++)
-        for (let i = Math.max(0, ix - 1); i <= Math.min(this.nx - 1, ix + 1); i++) {
-          const key = this.key(i, j, k)
-          const s = map ? map.get(key) : key
-          if (s === undefined) continue
-          for (let t = start[s]; t < start[s + 1]; t++) {
-            const dx = xyz[3 * t] - x,
-              dy = xyz[3 * t + 1] - y,
-              dz = xyz[3 * t + 2] - z
-            const d = dx * dx + dy * dy + dz * dz
-            if (a < 0) {
-              if (d <= rr) buf[count++] = ids[t]
-            } else if (d < rr && ids[t] !== a && ids[t] !== b && ids[t] !== c) return 1
+
+  /**
+   * Store the ranges of the cell at a position and of the cells around it.
+   *
+   * @param {number} x
+   * @param {number} y
+   * @param {number} z
+   * @returns {number} How many entries of `#ranges` are valid.
+   */
+  #findRanges(x, y, z) {
+    const starts = this.starts;
+    const ranges = this.#ranges;
+    const occupied = this.#occupied;
+    const size = this.#size;
+    const origin = this.#origin;
+    const ix = Math.floor((x - origin[0]) * this.#cellsPerUnit);
+    const iy = Math.floor((y - origin[1]) * this.#cellsPerUnit);
+    const iz = Math.floor((z - origin[2]) * this.#cellsPerUnit);
+    let end = 0;
+    for (let k = Math.max(0, iz - 1); k <= Math.min(size[2] - 1, iz + 1); k++)
+      for (let j = Math.max(0, iy - 1); j <= Math.min(size[1] - 1, iy + 1); j++)
+        for (let i = Math.max(0, ix - 1); i <= Math.min(size[0] - 1, ix + 1); i++) {
+          const key = this.#key(i, j, k);
+          const cell = occupied ? occupied.get(key) : /** @type {number} */ (key);
+          if (cell === undefined) continue;
+          // Cells next to each other along x are usually also adjacent in memory.
+          if (!end || ranges[end - 1] !== starts[cell]) {
+            ranges[end] = starts[cell];
+            end += 2;
           }
+          ranges[end - 1] = starts[cell + 1];
         }
-    return count
+    return end;
+  }
+
+  /**
+   * Find the extent of the grid, and the cell coordinates of every point.
+   *
+   * @param {ArrayLike<number>} positions
+   */
+  #measure(positions) {
+    const origin = this.#origin;
+    const size = this.#size;
+    for (let i = 0; i < positions.length; i++) origin[i % 3] = Math.min(origin[i % 3], positions[i]);
+    const coordinates = new Float64Array(positions.length);
+    for (let i = 0; i < positions.length; i++) {
+      coordinates[i] = Math.floor((positions[i] - origin[i % 3]) * this.#cellsPerUnit);
+      size[i % 3] = Math.max(size[i % 3], 1 + coordinates[i]);
+    }
+    if (!size.every(Number.isSafeInteger)) throw new RangeError('Coordinate range too large for radius');
+    return coordinates;
+  }
+
+  /**
+   * Number every cell of the grid, and return the cell of each point.
+   *
+   * @param {Float64Array} coordinates
+   */
+  #cellKeys(coordinates) {
+    const cells = new Uint32Array(coordinates.length / 3);
+    for (let i = 0; i < cells.length; i++)
+      cells[i] = /** @type {number} */ (this.#key(coordinates[3 * i], coordinates[3 * i + 1], coordinates[3 * i + 2]));
+    return cells;
+  }
+
+  /**
+   * Number only the occupied cells, in grid order, and return the cell of each point.
+   *
+   * @param {Float64Array} coordinates
+   */
+  #numberOccupied(coordinates) {
+    const cells = new Uint32Array(coordinates.length / 3);
+    const order = cells.map((_, i) => i);
+    order.sort(
+      (a, b) =>
+        coordinates[3 * a + 2] - coordinates[3 * b + 2] ||
+        coordinates[3 * a + 1] - coordinates[3 * b + 1] ||
+        coordinates[3 * a] - coordinates[3 * b],
+    );
+    const occupied = new Map();
+    for (const id of order) {
+      const key = this.#key(coordinates[3 * id], coordinates[3 * id + 1], coordinates[3 * id + 2]);
+      if (!occupied.has(key)) occupied.set(key, occupied.size);
+      cells[id] = occupied.get(key);
+    }
+    this.#occupied = occupied;
+    return cells;
+  }
+
+  /**
+   * Counting sort of the points by cell. Going backward keeps the input order in a cell.
+   *
+   * @param {ArrayLike<number>} positions
+   * @param {Uint32Array} cells
+   */
+  #sort(positions, cells) {
+    const starts = this.starts;
+    for (const cell of cells) starts[cell]++;
+    for (let cell = 1; cell < starts.length; cell++) starts[cell] += starts[cell - 1];
+    for (let i = cells.length - 1; i >= 0; i--) {
+      const t = --starts[cells[i]];
+      this.ids[t] = i;
+      for (let k = 0; k < 3; k++) this.#points[3 * t + k] = positions[3 * i + k];
+    }
+  }
+
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {number} z
+   */
+  #key(x, y, z) {
+    return this.#hasStringKeys ? x + ',' + y + ',' + z : x + this.#size[0] * (y + this.#size[1] * z);
   }
 }

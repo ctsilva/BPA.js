@@ -1,42 +1,53 @@
-import { readFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { reconstruct } from '../index.js'
-import { sphere, bunny } from '../fixtures/clouds.js'
+/**
+ * @module Benchmark
+ * Times reconstruction on the sample clouds.
+ *
+ * Give it a directory written by `reference.jl` to also compare every index with Julia.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { bunny, sphere } from '../fixtures/clouds.js';
+import { rawBunny } from '../fixtures/scans.js';
+import { reconstruct } from '../index.js';
 
-import { rawBunny } from '../fixtures/scans.js'
+/** Timed runs per input. One more runs first, so that the code is already compiled. */
+const TRIALS = 7;
+const BYTES_PER_INDEX = 4;
+
+const referenceDirectory = process.argv[2];
 
 function measure(label, args) {
-  let mesh = reconstruct(...args)
-  const times = []
-  for (let trial = 0; trial < 7; trial++) {
-    const start = performance.now()
-    mesh = reconstruct(...args)
-    times.push(performance.now() - start)
+  let mesh = reconstruct(...args);
+  const times = [];
+  for (let trial = 0; trial < TRIALS; trial++) {
+    const start = performance.now();
+    mesh = reconstruct(...args);
+    times.push(performance.now() - start);
   }
-  console.log(
-    label,
-    times.sort((a, b) => a - b)[3].toFixed(2),
-    'ms',
-    mesh.triangles.length / 3,
-    'faces',
-    mesh.stats,
-  )
-  if (process.argv[2]) {
-    const expected = readFileSync(join(process.argv[2], label + '.bin'))
-    const actual = Buffer.from(mesh.triangles.buffer)
-    if (!actual.equals(expected)) {
-      const t = mesh.triangles.findIndex(
-        (x, i) => 4 * i >= expected.length || x !== expected.readUInt32LE(4 * i),
-      )
-      console.error(label, 'triangle mismatch at index offset', t)
-      process.exitCode = 1
-    } else console.log('Exact Julia match')
-  }
+  const median = times.sort((a, b) => a - b)[Math.floor(TRIALS / 2)];
+  console.log(label, median.toFixed(2), 'ms', mesh.triangles.length / 3, 'faces', mesh.stats);
+  if (referenceDirectory) compare(label, mesh.triangles);
 }
-for (const n of [5000, 100000]) measure('sphere' + n, sphere(n))
-const path = new URL('../../BPA.jl/data/bunny/reconstruction/bun_zipper.off', import.meta.url)
-if (existsSync(path)) measure('bunny', bunny(readFileSync(path, 'utf8')))
-else console.warn('Skipping bunny (missing ' + path + ')')
 
-const raw = rawBunny()
-if (raw) measure('bunny-raw', [raw.points, raw.normals, raw.radius])
+function compare(label, triangles) {
+  const expected = readFileSync(join(referenceDirectory, label + '.bin'));
+  if (Buffer.from(triangles.buffer).equals(expected)) {
+    console.log('Exact Julia match');
+    return;
+  }
+  const mismatch = triangles.findIndex((index, i) => {
+    const offset = BYTES_PER_INDEX * i;
+    return offset >= expected.length || index !== expected.readUInt32LE(offset);
+  });
+  console.error(label, 'triangle mismatch at index offset', mismatch);
+  process.exitCode = 1;
+}
+
+for (const count of [5000, 100000]) measure('sphere' + count, sphere(count));
+
+const bunnyFile = new URL('../../BPA.jl/data/bunny/reconstruction/bun_zipper.off', import.meta.url);
+if (existsSync(bunnyFile)) measure('bunny', bunny(readFileSync(bunnyFile, 'utf8')));
+else console.warn('Skipping bunny (missing ' + bunnyFile + ')');
+
+const raw = rawBunny();
+if (raw) measure('bunny-raw', [raw.points, raw.normals, raw.radius]);

@@ -1,84 +1,131 @@
-import { Grid } from '../src/grid.js'
+/**
+ * @module Normals
+ * Estimates the normals of a scan that has none, from the points around each point.
+ */
+import { Grid } from '../src/grid.js';
 
-// Jacobi rotations diagonalize a symmetric 3x3 covariance. The eigenvector
-// with least variance is perpendicular to the local least-squares plane.
-function smallest(a, v) {
-  v.fill(0)
-  v[0] = v[4] = v[8] = 1
-  for (let step = 0; step < 12; step++) {
-    let i = 0,
-      j = 1
-    if (Math.abs(a[2]) > Math.abs(a[1])) j = 2
-    if (Math.abs(a[5]) > Math.abs(a[j])) {
-      i = 1
-      j = 2
-    }
-    const ij = i * 3 + j,
-      ii = i * 4,
-      jj = j * 4
-    if (Math.abs(a[ij]) < 1e-14) break
-    const tau = (a[jj] - a[ii]) / (2 * a[ij])
-    const t = (tau < 0 ? -1 : 1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau))
-    const c = 1 / Math.sqrt(1 + t * t),
-      s = t * c
-    a[ii] -= t * a[ij]
-    a[jj] += t * a[ij]
-    a[ij] = a[3 * j + i] = 0
-    const k = 3 - i - j,
-      x = a[3 * k + i],
-      y = a[3 * k + j]
-    a[3 * k + i] = a[3 * i + k] = c * x - s * y
-    a[3 * k + j] = a[3 * j + k] = s * x + c * y
-    for (let row = 0; row < 9; row += 3) {
-      const u = v[row + i],
-        w = v[row + j]
-      v[row + i] = c * u - s * w
-      v[row + j] = s * u + c * w
-    }
+/** Fewest neighbors, including the point itself, that define a plane. Points with fewer
+ * keep a zero normal. */
+const MIN_NEIGHBORS = 4;
+/** A few sweeps are enough for a 3x3 matrix. The limit only guards against rounding. */
+const MAX_ROTATIONS = 12;
+/** Off-diagonal entries below this count as zero, in squared units of the points. */
+const DIAGONAL_TOLERANCE = 1e-14;
+
+/**
+ * Fit a plane around each point. Its normal faces the origin, where the scanner was.
+ *
+ * @param {ArrayLike<number>} positions - Flat xyz triples.
+ * @param {number} radius - Distance to the neighbors that define the plane.
+ * @returns {Float32Array}
+ */
+export function estimateNormals(positions, radius) {
+  const grid = new Grid(positions, radius);
+  const normals = new Float32Array(positions.length);
+  const covariance = new Float64Array(9);
+  const vectors = new Float64Array(9);
+  for (let i = 0; i < positions.length; i += 3) {
+    const count = grid.query(positions[i], positions[i + 1], positions[i + 2], radius);
+    if (count < MIN_NEIGHBORS) continue;
+    const [x, y, z] = computeCovariance(positions, grid.found.subarray(0, count), covariance);
+    // Points vary least across the plane.
+    const k = smallestEigenvector(covariance, vectors);
+    const isFacingAway = vectors[k] * x + vectors[k + 3] * y + vectors[k + 6] * z > 0;
+    const sign = isFacingAway ? -1 : 1;
+    for (let axis = 0; axis < 3; axis++) normals[i + axis] = sign * vectors[k + 3 * axis];
   }
-  let k = a[0] < a[4] ? 0 : 1
-  if (a[8] < a[4 * k]) k = 2
-  return k
+  return normals;
 }
 
-export function estimate(p, r) {
-  const grid = new Grid(p, r),
-    n = new Float32Array(p.length)
-  const a = new Float64Array(9),
-    v = new Float64Array(9)
-  for (let i = 0; i < p.length; i += 3) {
-    const count = grid.query(p[i], p[i + 1], p[i + 2], r)
-    if (count < 4) continue
-    let x = 0,
-      y = 0,
-      z = 0
-    a.fill(0)
-    for (let t = 0; t < count; t++) {
-      const j = grid.buf[t] * 3,
-        u = p[j],
-        w = p[j + 1],
-        h = p[j + 2]
-      x += u
-      y += w
-      z += h
-      a[0] += u * u
-      a[1] += u * w
-      a[2] += u * h
-      a[4] += w * w
-      a[5] += w * h
-      a[8] += h * h
-    }
-    a[0] -= (x * x) / count
-    a[4] -= (y * y) / count
-    a[8] -= (z * z) / count
-    a[3] = a[1] -= (x * y) / count
-    a[6] = a[2] -= (x * z) / count
-    a[7] = a[5] -= (y * z) / count
-    const k = smallest(a, v)
-    const sign = v[k] * x + v[k + 3] * y + v[k + 6] * z > 0 ? -1 : 1
-    n[i] = sign * v[k]
-    n[i + 1] = sign * v[k + 3]
-    n[i + 2] = sign * v[k + 6]
+/**
+ * Write the covariance matrix of some points, times their number. Returns the sum of the
+ * points.
+ *
+ * @param {ArrayLike<number>} positions
+ * @param {Uint32Array} indices
+ * @param {Float64Array} matrix
+ */
+function computeCovariance(positions, indices, matrix) {
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  matrix.fill(0);
+  for (const index of indices) {
+    const u = positions[3 * index];
+    const v = positions[3 * index + 1];
+    const w = positions[3 * index + 2];
+    x += u;
+    y += v;
+    z += w;
+    matrix[0] += u * u;
+    matrix[1] += u * v;
+    matrix[2] += u * w;
+    matrix[4] += v * v;
+    matrix[5] += v * w;
+    matrix[8] += w * w;
   }
-  return n
+  const count = indices.length;
+  matrix[0] -= (x * x) / count;
+  matrix[4] -= (y * y) / count;
+  matrix[8] -= (z * z) / count;
+  matrix[3] = matrix[1] -= (x * y) / count;
+  matrix[6] = matrix[2] -= (x * z) / count;
+  matrix[7] = matrix[5] -= (y * z) / count;
+  return [x, y, z];
+}
+
+/**
+ * Diagonalize a symmetric 3x3 matrix with Jacobi rotations, which overwrites it.
+ *
+ * @param {Float64Array} matrix
+ * @param {Float64Array} vectors - Receives the eigenvectors as columns.
+ * @returns {number} The column with the smallest eigenvalue.
+ */
+function smallestEigenvector(matrix, vectors) {
+  vectors.fill(0);
+  vectors[0] = vectors[4] = vectors[8] = 1;
+  for (let step = 0; step < MAX_ROTATIONS; step++) {
+    // Remove the largest entry off the diagonal.
+    let i = 0;
+    let j = 1;
+    if (Math.abs(matrix[2]) > Math.abs(matrix[1])) j = 2;
+    if (Math.abs(matrix[5]) > Math.abs(matrix[j])) {
+      i = 1;
+      j = 2;
+    }
+    if (Math.abs(matrix[3 * i + j]) < DIAGONAL_TOLERANCE) break;
+    rotate(matrix, vectors, i, j);
+  }
+  const smaller = matrix[0] < matrix[4] ? 0 : 1;
+  return matrix[8] < matrix[4 * smaller] ? 2 : smaller;
+}
+
+/**
+ * Rotate axes i and j so that their shared entry becomes zero.
+ *
+ * @param {Float64Array} matrix
+ * @param {Float64Array} vectors
+ * @param {number} i
+ * @param {number} j
+ */
+function rotate(matrix, vectors, i, j) {
+  const shared = matrix[3 * i + j];
+  const tau = (matrix[4 * j] - matrix[4 * i]) / (2 * shared);
+  const tangent = (tau < 0 ? -1 : 1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+  const cosine = 1 / Math.sqrt(1 + tangent * tangent);
+  const sine = tangent * cosine;
+  matrix[4 * i] -= tangent * shared;
+  matrix[4 * j] += tangent * shared;
+  matrix[3 * i + j] = matrix[3 * j + i] = 0;
+  const k = 3 - i - j;
+  const x = matrix[3 * k + i];
+  const y = matrix[3 * k + j];
+  matrix[3 * k + i] = matrix[3 * i + k] = cosine * x - sine * y;
+  matrix[3 * k + j] = matrix[3 * j + k] = sine * x + cosine * y;
+  for (let row = 0; row < 9; row += 3) {
+    const u = vectors[row + i];
+    const v = vectors[row + j];
+    vectors[row + i] = cosine * u - sine * v;
+    vectors[row + j] = sine * u + cosine * v;
+  }
 }

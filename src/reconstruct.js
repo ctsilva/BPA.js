@@ -1,246 +1,212 @@
-import { Grid } from './grid.js'
-import { dot, normal, emptyCenter, pivot } from './geometry.js'
+/**
+ * @module Reconstruct
+ * The Ball-Pivoting Algorithm: roll a ball over the points, and add a triangle wherever it
+ * rests on three of them.
+ *
+ * Bernardini, Mittleman, Rushmeier, Silva and Taubin, "The Ball-Pivoting Algorithm for
+ * Surface Reconstruction", IEEE TVCG 5(4), 1999.
+ */
+import { Ball } from './ball.js';
+import { Front, nextEdge } from './front.js';
+import { SeedFinder } from './seeds.js';
+import { dotAt, triangleNormal } from './vectors.js';
 
-// Each triangle index doubles as a directed edge ID. Appending faces in pivot
-// order gives us a FIFO for free. Closed edges stay indexed to prevent reuse.
-const BATCH_SIZE = 4096 * 3
-function next(e) {
-  return e % 3 === 2 ? e - 2 : e + 1
-}
-function grow(a) {
-  const b = new a.constructor(a.length * 2)
-  b.set(a)
-  return b
-}
+/** @import { Stats } from './front.js' */
 
-class State {
-  constructor(p, n, options) {
-    this.p = p
-    this.n = n
-    this.options = options
-    const count = p.length / 3,
-      size = Math.max(12, 6 * count)
-    this.head = new Int32Array(count).fill(-1)
-    this.degree = new Int32Array(count)
-    this.link = new Int32Array(size)
-    this.open = new Uint8Array(size)
-    this.faces = new Uint32Array(size)
-    this.centers = new Float64Array(size)
-    this.center = new Float64Array(3)
-    this.dir = new Float64Array(3)
-    this.length = 0
-    this.stats = {
-      seeds: 0,
-      pivots: 0,
-      joins: 0,
-      glues: 0,
-      boundaryEdges: 0,
-      trianglesPerPass: [],
-      reactivatedPerPass: [],
-    }
-  }
-  edge(i, j) {
-    for (let e = this.head[i]; e >= 0; e = this.link[e]) if (this.faces[next(e)] === j) return e
-    return -1
-  }
-  interior(i) {
-    return this.head[i] !== -1 && this.degree[i] === 0
-  }
-  score(i, k, j) {
-    normal(this.p, i, k, j, this.dir)
-    if (
-      dot(this.n, k, this.dir) < 0 ||
-      this.interior(k) ||
-      this.edge(i, k) >= 0 ||
-      this.edge(k, j) >= 0
-    )
-      return 0
-    return 1 + (this.edge(k, i) >= 0) + (this.edge(j, k) >= 0)
-  }
-  add(i, j, k, seed) {
-    const e = this.length
-    if (e === this.faces.length) {
-      this.faces = grow(this.faces)
-      this.open = grow(this.open)
-      this.link = grow(this.link)
-      this.centers = grow(this.centers)
-    }
-    this.faces[e] = i
-    this.faces[e + 1] = j
-    this.faces[e + 2] = k
-    this.centers.set(this.center, e)
-    this.length += 3
-    // Stream completed batches without exposing mutable front storage.
-    if (this.options.onBatch && this.length % BATCH_SIZE === 0) {
-      this.options.onBatch(this.faces.slice(this.length - BATCH_SIZE, this.length))
-    }
-    if (seed) this.stats.seeds++
-    else this.stats.joins++
-    for (let t = e; t < e + 3; t++) {
-      const a = this.faces[t],
-        b = this.faces[next(t)],
-        rev = this.edge(b, a)
-      this.link[t] = this.head[a]
-      this.head[a] = t
-      if (rev >= 0) {
-        this.open[rev] = 0
-        this.degree[a]--
-        this.degree[b]--
-        this.stats.boundaryEdges--
-        if (seed || t !== e + 2) this.stats.glues++
-      } else {
-        this.open[t] = 1
-        this.degree[a]++
-        this.degree[b]++
-        this.stats.boundaryEdges++
-      }
-    }
-  }
-  seed(i) {
-    const { p, n, r, grid, dir } = this
-    const x = p[3 * i],
-      y = p[3 * i + 1],
-      z = p[3 * i + 2]
-    const count = grid.query(x, y, z, 2 * r)
-    const ids = []
-    for (let t = 0; t < count; t++) {
-      const j = grid.buf[t]
-      if (i !== j && !this.interior(j)) ids.push(j)
-    }
-    const dist = (j) => (p[3 * j] - x) ** 2 + (p[3 * j + 1] - y) ** 2 + (p[3 * j + 2] - z) ** 2
-    ids.sort((a, b) => dist(a) - dist(b))
-    const limit = Math.min(ids.length, this.options.seedNeighbors)
-    for (let a = 0; a < limit; a++)
-      for (let b = a + 1; b < limit; b++) {
-        let j = ids[a],
-          k = ids[b]
-        normal(p, i, j, k, dir)
-        const u = dot(n, i, dir),
-          v = dot(n, j, dir),
-          w = dot(n, k, dir)
-        if (u < 0 && v < 0 && w < 0) [j, k] = [k, j]
-        else if (!(u > 0 && v > 0 && w > 0)) continue
-        // i is unused, so only j->k can already exist.
-        if (this.edge(j, k) < 0 && emptyCenter(this, i, j, k)) {
-          this.add(i, j, k, true)
-          return true
-        }
-      }
-    return false
-  }
-  findSeed() {
-    const { start, ids } = this.grid,
-      { p, n } = this
-    cells: while (this.cursor < start.length - 1) {
-      const lo = start[this.cursor++],
-        hi = start[this.cursor]
-      if (lo === hi) continue
-      let x = 0,
-        y = 0,
-        z = 0,
-        u = 0,
-        v = 0,
-        w = 0
-      for (let t = lo; t < hi; t++) {
-        const i = ids[t]
-        if (this.head[i] >= 0) continue cells
-        x += p[i * 3]
-        y += p[i * 3 + 1]
-        z += p[i * 3 + 2]
-        u += n[i * 3]
-        v += n[i * 3 + 1]
-        w += n[i * 3 + 2]
-      }
-      x /= hi - lo
-      y /= hi - lo
-      z /= hi - lo
-      let best = -Infinity,
-        id = ids[lo]
-      for (let t = lo; t < hi; t++) {
-        const a = ids[t] * 3
-        const h = (p[a] - x) * u + (p[a + 1] - y) * v + (p[a + 2] - z) * w
-        if (h > best) {
-          best = h
-          id = ids[t]
-        }
-      }
-      if (this.seed(id)) return true
-    }
-    return false
-  }
-  pass(r) {
-    this.r = r
-    this.grid = new Grid(this.p, 2 * r)
-    this.cursor = 0
-    const old = this.length
-    let reactivated = 0
-    // All remaining edges of a face share its new ball. Reactivate the
-    // whole old frontier before processing it, preserving creation order.
-    const active = new Uint8Array(old / 3)
-    for (let t = 0; t < old; t += 3) {
-      const num = this.open[t] + this.open[t + 1] + this.open[t + 2]
-      if (num && emptyCenter(this, this.faces[t], this.faces[t + 1], this.faces[t + 2])) {
-        this.centers.set(this.center, t)
-        active[t / 3] = 1
-        reactivated += num
-      }
-    }
-    let e = 0
-    do {
-      for (; e < this.length; e++) {
-        if (!this.open[e]) continue
-        const base = e - (e % 3)
-        if (e < old && !active[base / 3]) continue
-        const i = this.faces[e],
-          j = this.faces[next(e)],
-          o = this.faces[next(next(e))]
-        this.stats.pivots++
-        const k = pivot(this, i, j, o, base)
-        if (k >= 0 && this.score(i, k, j)) this.add(i, k, j, false)
-      }
-    } while (this.stats.seeds < this.options.maxSeeds && this.findSeed())
-    this.stats.trianglesPerPass.push((this.length - old) / 3)
-    this.stats.reactivatedPerPass.push(reactivated)
-  }
-}
+/** Neighbors that are paired to find a seed, unless the caller chooses. */
+const DEFAULT_SEED_NEIGHBORS = 100;
 
+/**
+ * @typedef {object} Options
+ * @property {number} [maxSeeds] - Most components to start, over all passes. Default Infinity.
+ * @property {number} [seedNeighbors] - Nearest neighbors to pair when looking for a seed.
+ *   Default 100. Infinity tries every pair within two radii.
+ * @property {(indices: Uint32Array) => void} [onBatch] - Receives the triangles as they are
+ *   made, up to 4,096 at a time. Each array owns its buffer.
+ */
+
+/**
+ * Reconstruct a triangle mesh from points with outward normals.
+ *
+ * @param {ArrayLike<number>} positions - Flat xyz triples.
+ * @param {ArrayLike<number>} normals - One normal per point, of any length. Points with a
+ *   zero normal cannot start a component.
+ * @param {number | Iterable<number>} radii - Ball radii in the unit of the points. Each
+ *   gets one pass, from small to large.
+ * @param {Options} [options]
+ * @returns {{ triangles: Uint32Array, stats: Stats }} Three point indices per triangle.
+ * @throws {TypeError} If the arrays do not hold matching, finite xyz triples.
+ * @throws {RangeError} If a radius or a limit is out of range.
+ */
 export function reconstruct(
   positions,
   normals,
   radii,
-  { maxSeeds = Infinity, seedNeighbors = 100, onBatch } = {},
+  { maxSeeds = Infinity, seedNeighbors = DEFAULT_SEED_NEIGHBORS, onBatch } = {},
 ) {
-  if (onBatch !== undefined && typeof onBatch !== 'function')
-    throw new TypeError('Expected onBatch to be a function')
-  const p = positions instanceof Float64Array ? positions : Float64Array.from(positions)
-  const n = Float64Array.from(normals)
-  if (
-    p.length % 3 ||
-    p.length !== n.length ||
-    !p.every(Number.isFinite) ||
-    !n.every(Number.isFinite)
-  )
-    throw new TypeError('Expected matching flat arrays of finite xyz triples')
-  const rs = typeof radii === 'number' ? [radii] : Array.from(radii)
-  if (
-    !rs.length ||
-    rs.some((r) => !(r > 0 && Number.isFinite(r) && r * r > 0 && Number.isFinite(r * r)))
-  )
-    throw new RangeError('Expected positive finite radii with representable squares')
-  for (const v of [maxSeeds, seedNeighbors])
-    if (v !== Infinity && (!Number.isSafeInteger(v) || v < 0))
-      throw new RangeError('Seed limits must be nonnegative integers or Infinity')
-  for (let i = 0; i < n.length; i += 3) {
-    const d = Math.hypot(n[i], n[i + 1], n[i + 2])
-    if (d) {
-      n[i] /= d
-      n[i + 1] /= d
-      n[i + 2] /= d
-    }
+  if (onBatch !== undefined && typeof onBatch !== 'function') throw new TypeError('Expected onBatch to be a function');
+  const points = positions instanceof Float64Array ? positions : Float64Array.from(positions);
+  const unitNormals = Float64Array.from(normals);
+  assertTriples(points, unitNormals);
+  const passes = typeof radii === 'number' ? [radii] : Array.from(radii);
+  assertRadii(passes);
+  assertLimits([maxSeeds, seedNeighbors]);
+  normalize(unitNormals);
+
+  const front = new Front(points.length / 3, onBatch);
+  const reconstruction = new Reconstruction(points, unitNormals, front, { maxSeeds, seedNeighbors });
+  for (const radius of passes.sort((a, b) => a - b)) reconstruction.runPass(radius);
+  front.flush();
+  return { triangles: front.faces.slice(0, front.length), stats: front.stats };
+}
+
+/** Grows one front over the points, with one ball after another. */
+class Reconstruction {
+  #positions;
+  #normals;
+  #front;
+  #limits;
+  #normal = new Float64Array(3);
+
+  /**
+   * @param {Float64Array} positions
+   * @param {Float64Array} normals - Unit normals, or zero.
+   * @param {Front} front
+   * @param {{ maxSeeds: number, seedNeighbors: number }} limits
+   */
+  constructor(positions, normals, front, limits) {
+    this.#positions = positions;
+    this.#normals = normals;
+    this.#front = front;
+    this.#limits = limits;
   }
-  const st = new State(p, n, { maxSeeds, seedNeighbors, onBatch })
-  for (const r of rs.sort((a, b) => a - b)) st.pass(r)
-  const tail = st.length % BATCH_SIZE
-  if (onBatch && tail) onBatch(st.faces.slice(st.length - tail, st.length))
-  return { triangles: st.faces.slice(0, st.length), stats: st.stats }
+
+  /**
+   * Continue from the edges that smaller balls left open, then start new components.
+   *
+   * @param {number} radius
+   */
+  runPass(radius) {
+    const front = this.#front;
+    const { stats } = front;
+    const ball = new Ball(this.#positions, radius);
+    const seeds = new SeedFinder({
+      positions: this.#positions,
+      normals: this.#normals,
+      ball,
+      front,
+      radius,
+      maxNeighbors: this.#limits.seedNeighbors,
+    });
+    const oldLength = front.length;
+    const reactivated = this.#reactivate(ball);
+    let edge = 0;
+    do {
+      // Pivoting adds edges to the end, and the loop goes on to visit them.
+      for (; edge < front.length; edge++) {
+        const triangle = Math.floor(edge / 3);
+        if (front.open[edge] && (edge >= oldLength || reactivated.triangles[triangle]))
+          this.#pivotOver(ball, edge, 3 * triangle);
+      }
+    } while (stats.seeds < this.#limits.maxSeeds && seeds.addNext());
+    stats.trianglesPerPass.push((front.length - oldLength) / 3);
+    stats.reactivatedPerPass.push(reactivated.edgeCount);
+  }
+
+  /**
+   * Rest the new ball on the triangles that still have open edges. Do this for all of them
+   * first, before new triangles close any of those edges.
+   *
+   * @param {Ball} ball
+   */
+  #reactivate(ball) {
+    const { open, faces, centers, length } = this.#front;
+    /** 1 for each triangle that the ball can rest on. */
+    const triangles = new Uint8Array(length / 3);
+    let edgeCount = 0;
+    for (let first = 0; first < length; first += 3) {
+      const openEdges = open[first] + open[first + 1] + open[first + 2];
+      if (!openEdges || !ball.rest(faces[first], faces[first + 1], faces[first + 2])) continue;
+      centers.set(ball.center, first);
+      triangles[first / 3] = 1;
+      edgeCount += openEdges;
+    }
+    return { triangles, edgeCount };
+  }
+
+  /**
+   * Roll the ball over an open edge, and add the triangle where it comes to rest.
+   *
+   * @param {Ball} ball
+   * @param {number} edge
+   * @param {number} first - First edge of the same triangle.
+   */
+  #pivotOver(ball, edge, first) {
+    const front = this.#front;
+    const i = front.faces[edge];
+    const j = front.faces[nextEdge(edge)];
+    const opposite = front.faces[nextEdge(nextEdge(edge))];
+    front.stats.pivots++;
+    const k = ball.pivot(i, j, opposite, front.centers, first, this.#score);
+    if (k >= 0 && this.#score(i, k, j)) front.add(i, k, j, ball.center, false);
+  }
+
+  /**
+   * Rate a possible triangle: 0 if it is not allowed, and otherwise one more than the
+   * number of open edges it would close besides the one the ball pivots around.
+   *
+   * @param {number} i
+   * @param {number} k - The point that the ball touches.
+   * @param {number} j
+   */
+  #score = (i, k, j) => {
+    const front = this.#front;
+    triangleNormal(this.#positions, i, k, j, this.#normal);
+    if (dotAt(this.#normals, k, this.#normal) < 0 || front.isInterior(k)) return 0;
+    if (front.findEdge(i, k) >= 0 || front.findEdge(k, j) >= 0) return 0;
+    return 1 + Number(front.findEdge(k, i) >= 0) + Number(front.findEdge(j, k) >= 0);
+  };
+}
+
+/**
+ * @param {Float64Array} positions
+ * @param {Float64Array} normals
+ */
+function assertTriples(positions, normals) {
+  if (
+    positions.length % 3 ||
+    positions.length !== normals.length ||
+    !positions.every(Number.isFinite) ||
+    !normals.every(Number.isFinite)
+  )
+    throw new TypeError('Expected matching flat arrays of finite xyz triples');
+}
+
+/** @param {number[]} radii */
+function assertRadii(radii) {
+  // The algorithm works with squared radii, which can overflow or vanish.
+  const isUsable = (/** @type {number} */ radius) =>
+    radius > 0 && Number.isFinite(radius) && radius * radius > 0 && Number.isFinite(radius * radius);
+  if (!radii.length || !radii.every(isUsable))
+    throw new RangeError('Expected positive finite radii with representable squares');
+}
+
+/** @param {number[]} limits */
+function assertLimits(limits) {
+  for (const limit of limits)
+    if (limit !== Infinity && (!Number.isSafeInteger(limit) || limit < 0))
+      throw new RangeError('Seed limits must be nonnegative integers or Infinity');
+}
+
+/**
+ * Scale each vector to unit length. Zero vectors stay zero.
+ *
+ * @param {Float64Array} vectors
+ */
+function normalize(vectors) {
+  for (let i = 0; i < vectors.length; i += 3) {
+    const length = Math.hypot(vectors[i], vectors[i + 1], vectors[i + 2]);
+    if (!length) continue;
+    for (let k = i; k < i + 3; k++) vectors[k] /= length;
+  }
 }

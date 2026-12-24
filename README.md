@@ -64,13 +64,13 @@ and the JavaScript worker performs PCA and BPA. This demo does not modify Autark
 ## Usage
 
 ```js
-import { reconstruct } from './index.js'
+import { reconstruct } from './index.js';
 
-const positions = new Float64Array([0,0,0, 1,0,0, 0,1,0, 2,1,0])
-const normals = new Float64Array([0,0,1, 0,0,1, 0,0,1, 0,0,1])
-const { triangles, stats } = reconstruct(positions, normals, [0.8, 1.5])
-console.log(triangles) // Uint32Array [0, 1, 2, 1, 3, 2]
-console.log(stats.trianglesPerPass) // [1, 1]
+const positions = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 1, 0]);
+const normals = new Float64Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+const { triangles, stats } = reconstruct(positions, normals, [0.8, 1.5]);
+console.log(triangles); // Uint32Array [0, 1, 2, 1, 3, 2]
+console.log(stats.trianglesPerPass); // [1, 1]
 ```
 
 Pass flat xyz triples with one outward normal per point. The function normalizes
@@ -97,14 +97,31 @@ and in memory. For interactive use, run it in a worker.
 
 ## Project layout
 
-- `demo/` holds the UI, WebGPU renderer, normal estimator, and worker.
+- `demo/` holds the page (`main.js`), WebGPU renderer (`renderer.js`, `scene.wgsl`), camera,
+  normal estimator, and worker.
 - `scripts/` builds the offline demo and extracts the two survey crops.
 - `tests/browser.mjs` exercises the built demo in Chrome via `npm run test:browser`.
 - `index.js` exports the public API.
-- `src/` contains reconstruction, geometry, and the voxel grid.
+- `src/` is the library:
+  - `reconstruct.js` validates the input and runs one pass per radius.
+  - `ball.js` rests a ball on a triangle and pivots it around an edge. `trajectory.js`
+    has the geometry of that turn.
+  - `front.js` stores the mesh and its open edges.
+  - `seeds.js` finds triangles to start from.
+  - `grid.js` finds nearby points.
 - `test/` contains the Node regression tests.
 - `bench/` contains the JavaScript benchmark and Julia reference runner.
 - `fixtures/` provides shared sample clouds for tests and benchmarks.
+
+The code follows the conventions of [Autark](https://autarkjs.org/), in plain JavaScript:
+
+- Start each file with a `@module` comment that says what it is for.
+- Give a class to anything that holds state, with `#private` members.
+- Name numeric constants in `UPPER_CASE`, with a comment that gives the unit or the reason.
+- Describe parameters and types with JSDoc. `npm run typecheck` checks those of the library.
+- Comment on why, not on what the next line does.
+
+`npm run format` formats the code, and `npm run lint` checks it.
 
 ## Verification and speed
 
@@ -125,12 +142,12 @@ one warm-up per input. Timings exclude file reading, sample generation,
 aligning scans, and deriving bunny normals. Julia receives a prebuilt PointCloud. JavaScript
 includes array validation and normal normalization.
 
-| Input | Points | Triangles | JavaScript | Julia |
-| --- | ---: | ---: | ---: | ---: |
-| Fibonacci sphere | 5,000 | 9,996 | 10.3 ms | 10.3 ms |
-| Fibonacci sphere | 100,000 | 199,996 | 207.2 ms | 263.9 ms |
-| Stanford bunny, radii 0.002 and 0.004 | 35,947 | 71,487 | 80.3 ms | 91.3 ms |
-| Raw bunny, 10 scans, radius 0.00125 | 362,272 | 323,934 | 1,301.7 ms | 1,157.1 ms |
+| Input                                 |  Points | Triangles | JavaScript |      Julia |
+| ------------------------------------- | ------: | --------: | ---------: | ---------: |
+| Fibonacci sphere                      |   5,000 |     9,996 |    10.3 ms |    10.3 ms |
+| Fibonacci sphere                      | 100,000 |   199,996 |   207.2 ms |   263.9 ms |
+| Stanford bunny, radii 0.002 and 0.004 |  35,947 |    71,487 |    80.3 ms |    91.3 ms |
+| Raw bunny, 10 scans, radius 0.00125   | 362,272 |   323,934 | 1,301.7 ms | 1,157.1 ms |
 
 All four index streams matched exactly after converting Julia's indices to
 zero-based values. Floating-point differences can change contact decisions on
@@ -139,6 +156,6 @@ other inputs. Performance depends heavily on points per ball and runtime.
 This port covers reconstruction. BPA.jl's normal estimation, mesh repair,
 component filtering, general file converters, and CLI are outside this version.
 
-Based on Bernardini, Mittleman, Rushmeier, Silva and Taubin, *The Ball-Pivoting
-Algorithm for Surface Reconstruction*, IEEE TVCG 5(4), 349–359 (1999).
+Based on Bernardini, Mittleman, Rushmeier, Silva and Taubin, _The Ball-Pivoting
+Algorithm for Surface Reconstruction_, IEEE TVCG 5(4), 349–359 (1999).
 See LICENSE for the original MIT license.
