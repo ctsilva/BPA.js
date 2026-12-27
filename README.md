@@ -1,28 +1,88 @@
 # BPA.js
 
-A dependency-free JavaScript port of the in-memory Ball-Pivoting Algorithm in
-[BPA.jl](../BPA.jl). It reconstructs an indexed triangle mesh from oriented
-points using one or more ball radii. The core uses standard ES modules and typed
-arrays. The tests and benchmark run in Node.
+Surface reconstruction in JavaScript with the Ball-Pivoting Algorithm. Give it
+points with normals, and it returns a triangle mesh. It runs in browsers and
+Node, and has no runtime dependencies.
+
+![The BPA.js demo showing the Stanford bunny, reconstructed from ten raw range scans](docs/bunny.png)
+
+This is a port of the in-memory reconstruction in
+[BPA.jl](https://github.com/ctsilva/BPA.jl). On the four benchmark inputs below,
+both produce exactly the same triangles.
+
+## Install
+
+The package is not on npm. Install it from GitHub:
+
+```sh
+npm install github:ctsilva/BPA.js
+```
+
+You can also copy `index.js` and `src/` into a project. They are plain ES modules
+and need no build step.
+
+## Usage
+
+```js
+import { reconstruct } from 'bpa-js';
+
+const positions = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 1, 0]);
+const normals = new Float64Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+const { triangles, stats } = reconstruct(positions, normals, [0.8, 1.5]);
+console.log(triangles); // Uint32Array [0, 1, 2, 1, 3, 2]
+console.log(stats.trianglesPerPass); // [1, 1]
+```
+
+`reconstruct(positions, normals, radii, options)` takes:
+
+- `positions`: flat xyz triples.
+- `normals`: one outward normal per point, of any length. A point with a zero
+  normal cannot start a component, but the ball can still reach it.
+- `radii`: one ball radius or a list, in the unit of the points. Each radius gets
+  one pass, from small to large.
+- `options.maxSeeds`: the most components to start, over all passes. Default
+  Infinity.
+- `options.seedNeighbors`: how many nearest neighbors to pair when looking for a
+  starting triangle. Default 100. Infinity tries every pair within two radii.
+- `options.onBatch`: receives the triangles while they are made.
+
+It returns `triangles`, a Uint32Array with three zero-based point indices per
+triangle, and `stats`. The inputs are not modified.
+
+**Choosing a radius.** For nearly uniform samples, try 1.5 times the mean
+spacing. Larger balls can bridge gaps and miss fine details. Adding a second,
+larger radius can fill holes that the first one leaves.
+
+To receive incremental results, pass an `onBatch(indices)` callback in the
+fourth argument. Each Uint32Array contains up to 4,096 new triangles and owns
+its buffer, so it can be transferred to another thread. Concatenating the
+batches gives the returned triangle array.
+
+The voxel grid packs positions by cell. The front uses triangle offsets as
+directed edge IDs and walks faces in creation order. Each pivot compares
+contacts using 2D dot and cross products. A second scan breaks simultaneous
+hits using mesh connectivity and vertex IDs. Reconstruction is synchronous
+and in memory. For interactive use, run it in a worker.
+
+The library covers reconstruction only. BPA.jl's normal estimation, mesh repair,
+component filtering, general file converters, and CLI are not included.
 
 ## Interactive WebGPU demo
 
-Open [dist/bpa.html](dist/bpa.html) in Chrome with WebGPU enabled. The file
-contains the renderer, a worker, and the available samples. It works offline.
-**The generated file includes local survey data when available.** Keep it
-private unless you have permission to share the embedded samples.
+The demo is a single HTML file that works offline. Build it with Node 24:
 
-To rebuild, use Node 24 and install the development dependencies with
-`npm install`. The build also recognizes installed dependencies in the sibling
-`../autark-pointcloud` checkout. The reconstruction library itself has no
-runtime dependencies.
+```sh
+git clone https://github.com/ctsilva/BPA.js
+cd BPA.js
+npm install
+npm run demo
+```
 
-- `make demo` or `npm run demo` builds the file.
-- `make pointcloud` builds and opens it on macOS.
-- `POINT_CLOUDS=/path/to/folder make demo` overrides `~/data/pointclouds`.
-  Use an empty directory to omit FIELDViewR. The bunny is included when
-  `../BPA.jl/data/bunny/reconstruction/bun_zipper.off` exists. The sphere is
-  always available.
+Then open `dist/bpa.html` in Chrome with WebGPU enabled. On macOS,
+`make pointcloud` builds and opens it.
+
+A fresh clone includes only the synthetic sphere. The build adds the other samples
+when it finds their data, as described below.
 
 The WebGPU viewport follows Comba BSP Explorer's perspective camera, light
 blue background, and two-sided flat lighting. Toggle **Reference floor** and
@@ -37,17 +97,37 @@ through creation order. The results and OBJ download describe the full mesh,
 including when playback is paused. The bunny slider shows millimeters and its
 OBJ uses the original meter coordinates. LiDAR exports use local meters.
 
-### Raw Stanford bunny
+### Stanford bunny
+
+The bunny is not included. The build looks for it in a BPA.jl checkout next to
+this one:
+
+- `../BPA.jl/data/bunny/reconstruction/bun_zipper.off` is the zippered model,
+  converted to OFF.
+- `../BPA.jl/data/bunny/data/` holds the ten raw scans as `.off` and `.xf` files,
+  and their list, `bunny_scans.txt`.
+
+Download the data from the
+[Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/).
+The [BPA.jl scripts](https://github.com/ctsilva/BPA.jl/tree/main/scripts) convert
+the raw scans, and need trimesh2.
 
 Choose **Stanford bunny · raw scans** to reconstruct the ten registered views
-listed in `../BPA.jl/data/bunny/data/bunny_scans.txt`. The build reads each
+listed in `bunny_scans.txt`. The build reads each
 OFF file, derives normals from its triangles, and applies the matching XF
 transform. It retains all 362,272 samples in list order. The single 1.25 mm
 pass uses 162,289 distinct vertices in the mesh. Overlapping views supply many
 nearby samples. **Show points** overlays all inputs, including the unused ones.
 The separate **Stanford bunny** preset uses the smaller zippered model.
 
-### FIELDViewR samples
+### LiDAR surveys
+
+The demo can also show crops of two FIELDViewR mobile LiDAR surveys, which are not
+distributed here. The build looks for them in `~/data/pointclouds`, or in the
+folder given by `POINT_CLOUDS`. To leave them out, point it to an empty folder.
+
+**The generated HTML file embeds the points of every sample it finds.** Do not
+share a build that contains survey data unless you have permission.
 
 The build reads selected COPC chunks from `VLX-001.copc.laz` and
 `MX50-002.copc.laz` (LAS format 7). The presets in `scripts/build.mjs` use
@@ -59,43 +139,19 @@ The worker estimates normals by local PCA once per selected scan and orients
 them toward its panorama location. This can misorient surfaces seen from
 other viewpoints. Vegetation, occlusions, and sparse returns can leave holes.
 The demos use fixed crops, independent of the camera. WebGPU draws the geometry
-and the JavaScript worker performs PCA and BPA. This demo does not modify Autark.
+and the JavaScript worker performs PCA and BPA.
 
-## Usage
+## Development
 
-```js
-import { reconstruct } from './index.js';
-
-const positions = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 1, 0]);
-const normals = new Float64Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
-const { triangles, stats } = reconstruct(positions, normals, [0.8, 1.5]);
-console.log(triangles); // Uint32Array [0, 1, 2, 1, 3, 2]
-console.log(stats.trianglesPerPass); // [1, 1]
+```sh
+npm test               # Node regression tests
+npm run lint           # formatting and lint checks
+npm run typecheck      # types of the library
+npm run bench          # timings
+npm run test:browser   # uses the built demo in Chrome
 ```
 
-Pass flat xyz triples with one outward normal per point. The function normalizes
-normals internally and leaves the inputs untouched. Zero normals cannot seed a
-triangle but can be accepted during pivoting. Each consecutive triple in the
-returned Uint32Array contains zero-based indices into the original points.
-
-Supply a positive radius in point coordinate units or a list processed in
-ascending order. For nearly uniform samples, try 1.5 times the mean spacing.
-Larger balls can bridge gaps and miss fine details. The optional fourth argument
-accepts `maxSeeds` (default Infinity, across all passes) and `seedNeighbors`
-(default 100, Infinity for exhaustive pairing within two radii).
-
-To receive incremental results, pass an `onBatch(indices)` callback in the
-fourth argument. Each Uint32Array contains up to 4,096 new triangles and owns
-its buffer, so it can be transferred to another thread. Concatenating the
-batches gives the returned triangle array.
-
-The voxel grid packs positions by cell. The front uses triangle offsets as
-directed edge IDs and walks faces in creation order. Each pivot compares
-contacts using 2D dot and cross products. A second scan breaks simultaneous
-hits using mesh connectivity and vertex IDs. Reconstruction is synchronous
-and in memory. For interactive use, run it in a worker.
-
-## Project layout
+### Project layout
 
 - `demo/` holds the page (`main.js`), WebGPU renderer (`renderer.js`, `scene.wgsl`), camera,
   normal estimator, and worker.
@@ -112,6 +168,7 @@ and in memory. For interactive use, run it in a worker.
 - `test/` contains the Node regression tests.
 - `bench/` contains the JavaScript benchmark and Julia reference runner.
 - `fixtures/` provides shared sample clouds for tests and benchmarks.
+- `docs/` holds the screenshot above.
 
 The code follows the conventions of [Autark](https://autarkjs.org/), in plain JavaScript:
 
@@ -124,18 +181,6 @@ The code follows the conventions of [Autark](https://autarkjs.org/), in plain Ja
 `npm run format` formats the code, and `npm run lint` checks it.
 
 ## Verification and speed
-
-Run `npm test` and `npm run bench`. The benchmark skips the Stanford bunny if
-the sibling repository's bun_zipper.off is missing and skips the raw scans if
-bunny_scans.txt is missing. To compare every index
-against Julia with BPA.jl and its dependencies installed, run from this directory
-on a little-endian machine.
-
-```sh
-refs=$(mktemp -d)
-julia --project=../BPA.jl bench/reference.jl "$refs"
-npm run bench -- "$refs"
-```
 
 Apple M5, Node 24.20.0, Julia 1.12.7. Median of seven reconstructions after
 one warm-up per input. Timings exclude file reading, sample generation,
@@ -153,9 +198,21 @@ All four index streams matched exactly after converting Julia's indices to
 zero-based values. Floating-point differences can change contact decisions on
 other inputs. Performance depends heavily on points per ball and runtime.
 
-This port covers reconstruction. BPA.jl's normal estimation, mesh repair,
-component filtering, general file converters, and CLI are outside this version.
+The benchmark skips the bunny inputs if their data is missing. To repeat the
+comparison with Julia, install BPA.jl and its dependencies in a sibling checkout
+with the bunny data, and run this on a little-endian machine:
 
-Based on Bernardini, Mittleman, Rushmeier, Silva and Taubin, _The Ball-Pivoting
-Algorithm for Surface Reconstruction_, IEEE TVCG 5(4), 349–359 (1999).
-See LICENSE for the original MIT license.
+```sh
+refs=$(mktemp -d)
+julia --project=../BPA.jl bench/reference.jl "$refs"
+npm run bench -- "$refs"
+```
+
+## Reference and license
+
+F. Bernardini, J. Mittleman, H. Rushmeier, C. Silva and G. Taubin, _The
+Ball-Pivoting Algorithm for Surface Reconstruction_, IEEE Transactions on
+Visualization and Computer Graphics 5(4), 349–359 (1999).
+
+The code is under the [MIT license](LICENSE). The bunny in the screenshot comes from
+the Stanford Computer Graphics Laboratory. The license does not cover the scan data.
