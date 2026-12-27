@@ -81,8 +81,8 @@ npm run demo
 Then open `dist/bpa.html` in Chrome with WebGPU enabled. On macOS,
 `make pointcloud` builds and opens it.
 
-A fresh clone includes only the synthetic sphere. The build adds the other samples
-when it finds their data, as described below.
+A fresh clone includes only the synthetic sphere. The build adds the
+Stanford bunny when it finds the data, as described below.
 
 The WebGPU viewport follows Comba BSP Explorer's perspective camera, light
 blue background, and two-sided flat lighting. Toggle **Reference floor** and
@@ -95,7 +95,7 @@ tries twice that radius. The worker streams triangles as it builds the mesh
 and is terminated when settings change. Use **Mesh growth** to replay or scrub
 through creation order. The results and OBJ download describe the full mesh,
 including when playback is paused. The bunny slider shows millimeters and its
-OBJ uses the original meter coordinates. LiDAR exports use local meters.
+OBJ uses the original meter coordinates.
 
 ### Stanford bunny
 
@@ -120,27 +120,6 @@ pass uses 162,289 distinct vertices in the mesh. Overlapping views supply many
 nearby samples. **Show points** overlays all inputs, including the unused ones.
 The separate **Stanford bunny** preset uses the smaller zippered model.
 
-### LiDAR surveys
-
-The demo can also show crops of two FIELDViewR mobile LiDAR surveys, which are not
-distributed here. The build looks for them in `~/data/pointclouds`, or in the
-folder given by `POINT_CLOUDS`. To leave them out, point it to an empty folder.
-
-**The generated HTML file embeds the points of every sample it finds.** Do not
-share a build that contains survey data unless you have permission.
-
-The build reads selected COPC chunks from `VLX-001.copc.laz` and
-`MX50-002.copc.laz` (LAS format 7). The presets in `scripts/build.mjs` use
-the FIELDViewR panorama locations r1-00012 and pano_000001_000033, respectively.
-Both surveys use US survey feet. The extractor converts to local meters and
-keeps one point per occupied voxel (8.5 cm for VLX, 11 cm for MX50).
-
-The worker estimates normals by local PCA once per selected scan and orients
-them toward its panorama location. This can misorient surfaces seen from
-other viewpoints. Vegetation, occlusions, and sparse returns can leave holes.
-The demos use fixed crops, independent of the camera. WebGPU draws the geometry
-and the JavaScript worker performs PCA and BPA.
-
 ## Development
 
 ```sh
@@ -155,7 +134,7 @@ npm run test:browser   # uses the built demo in Chrome
 
 - `demo/` holds the page (`main.js`), WebGPU renderer (`renderer.js`, `scene.wgsl`), camera,
   normal estimator, and worker.
-- `scripts/` builds the offline demo and extracts the two survey crops.
+- `scripts/` builds the offline demo.
 - `tests/browser.mjs` exercises the built demo in Chrome via `npm run test:browser`.
 - `index.js` exports the public API.
 - `src/` is the library:
